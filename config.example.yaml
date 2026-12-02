@@ -6,12 +6,14 @@ roots:
     max_depth: 6          # descend depth (default 8)
   - path: ~/projects
 
-# Which baked-in rules apply. Omit = all nine
-# (rust/node/python/go/swiftpm/gradle/maven/terraform/terragrunt); [] = none.
+# Which baked-in rules apply. Omit = all twelve
+# (rust/node/python/go/swiftpm/gradle/maven/terraform/terragrunt/
+# node_modules/venv/cachedir); [] = none.
 # defaults: [rust, node]
 
 # Extra rules, merged with baked-in ones (same name overrides).
-# A marker file in a dir excludes that dir's `targets` from Time Machine.
+# A marker file in a dir excludes that dir's `targets` from Time Machine
+# (no markers = any dir). `contains: [file]` excludes a dir holding that file.
 rules:
   - name: node
     markers: [package.json]

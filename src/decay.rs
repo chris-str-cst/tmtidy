@@ -53,6 +53,7 @@ pub fn find_candidates_with(
     is_excluded_fn: &dyn Fn(&Path) -> bool,
 ) -> Vec<Candidate> {
     let prune = cfg.target_names();
+    let tags = cfg.tag_names();
     let ignore: HashSet<PathBuf> = cfg.ignore.iter().cloned().collect();
     let excl_paths: HashSet<PathBuf> = cfg.decay.exclude_paths.iter().cloned().collect();
     let excl_rules: HashSet<String> = cfg.decay.exclude_rules.iter().cloned().collect();
@@ -62,7 +63,7 @@ pub fn find_candidates_with(
     let mut seen: HashSet<PathBuf> = HashSet::new();
 
     for root in &cfg.roots {
-        for dir in walk_root(root, &prune, &ignore).dirs {
+        for dir in walk_root(root, &prune, &tags, &ignore).dirs {
             for m in match_dir(&dir, &cfg.rules) {
                 // (a) rule not excluded
                 if excl_rules.contains(&m.rule) {
@@ -125,6 +126,7 @@ mod tests {
                 name: "rust".into(),
                 markers: vec!["Cargo.toml".into()],
                 targets: vec!["target".into()],
+                contains: vec![],
             }],
             defaults: None,
             decay: DecayConfig {

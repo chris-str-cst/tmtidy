@@ -29,6 +29,9 @@ pub struct Rule {
     pub markers: Vec<String>,
     #[serde(default)]
     pub targets: Vec<String>,
+    /// A dir that holds one of these files is itself a target, wherever it is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contains: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -150,6 +153,14 @@ impl Config {
         self.rules
             .iter()
             .flat_map(|r| r.targets.iter().cloned())
+            .collect()
+    }
+
+    /// Union of every `contains` file name — a dir holding one is not descended.
+    pub fn tag_names(&self) -> std::collections::HashSet<String> {
+        self.rules
+            .iter()
+            .flat_map(|r| r.contains.iter().cloned())
             .collect()
     }
 }

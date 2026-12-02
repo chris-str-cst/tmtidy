@@ -2,9 +2,9 @@ use crate::config::Config;
 use crate::decay::{find_candidates, trash_path};
 use crate::exclude::{add_exclusion, is_excluded};
 use crate::logging::append_run;
-use crate::rules::match_dir;
+use crate::rules::match_all;
 use crate::stats::{DecayStats, ScanStats};
-use crate::walker::walk_root;
+use crate::walker::{walk_root, WalkOutcome};
 use anyhow::Result;
 use clap::{CommandFactory, Parser, Subcommand};
 use serde_json::json;
@@ -42,6 +42,8 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Scan once, then exclude build dirs as soon as they are created (FSEvents)
+    Watch,
     /// Find (and optionally trash) stale excluded build dirs
     Decay {
         #[arg(long)]
@@ -55,7 +57,7 @@ enum Command {
     Status,
     /// Print the fully-resolved effective config as YAML
     Config,
-    /// Manage the launchd schedule (macOS) that runs `scan` periodically
+    /// Manage the launchd agent (macOS) that runs `scan` periodically or `watch`
     Schedule {
         #[command(subcommand)]
         action: ScheduleAction,
@@ -69,6 +71,9 @@ enum ScheduleAction {
         /// How often to scan: single unit, e.g. 1h, 30m, 24h (default 1h)
         #[arg(long, default_value = "1h")]
         every: String,
+        /// Keep `watch` running instead of scanning on an interval
+        #[arg(long, conflicts_with = "every")]
+        watch: bool,
     },
     /// Show schedule state and last run
     Status,
@@ -97,6 +102,7 @@ pub fn run() -> Result<()> {
     match command {
         Command::Init { .. } => unreachable!("handled above"),
         Command::Scan { dry_run } => cmd_scan(&cfg, dry_run, cli.verbose),
+        Command::Watch => cmd_watch(&cfg, cli.verbose),
         Command::Decay {
             clean,
             dry_run,
@@ -111,9 +117,13 @@ pub fn run() -> Result<()> {
 fn cmd_schedule(action: ScheduleAction, config: Option<&Path>) -> Result<()> {
     use crate::schedule;
     match action {
-        ScheduleAction::Install { every } => {
-            let secs = schedule::parse_every(&every)?;
-            schedule::install(config, secs)
+        ScheduleAction::Install { every, watch } => {
+            let every = if watch {
+                None
+            } else {
+                Some(schedule::parse_every(&every)?)
+            };
+            schedule::install(config, every)
         }
         ScheduleAction::Status => schedule::status(),
         ScheduleAction::Disable => schedule::disable(),
@@ -150,44 +160,10 @@ fn cmd_scan(cfg: &Config, dry_run: bool, verbose: bool) -> Result<()> {
         )
         .ok();
     }
-    let prune = cfg.target_names();
-    let ignore: HashSet<PathBuf> = cfg.ignore.iter().cloned().collect();
     let mut stats = ScanStats::default();
-    let mut denied: Vec<PathBuf> = Vec::new();
-
-    for root in &cfg.roots {
-        let outcome = walk_root(root, &prune, &ignore);
-        denied.extend(outcome.denied);
-        for dir in outcome.dirs {
-            for m in match_dir(&dir, &cfg.rules) {
-                if is_excluded(&m.path) {
-                    stats.skipped_existing += 1;
-                    if verbose {
-                        println!("= already {}", m.path.display());
-                    }
-                    continue;
-                }
-                if dry_run {
-                    stats.excluded_new += 1;
-                    if verbose {
-                        println!("+ would exclude {}", m.path.display());
-                    }
-                    continue;
-                }
-                match add_exclusion(&m.path) {
-                    Ok(()) => {
-                        stats.excluded_new += 1;
-                        if verbose {
-                            println!("+ excluded {}", m.path.display());
-                        }
-                    }
-                    Err(e) => {
-                        stats.errors += 1;
-                        eprintln!("warn: {}", e);
-                    }
-                }
-            }
-        }
+    let outcome = walk_all(cfg);
+    for m in match_all(outcome.dirs.iter().map(PathBuf::as_path), &cfg.rules) {
+        exclude_match(&m.path, dry_run, verbose, &mut stats);
     }
     println!(
         "scan: {} {}, {} already excluded, {} errors{}",
@@ -201,12 +177,71 @@ fn cmd_scan(cfg: &Config, dry_run: bool, verbose: bool) -> Result<()> {
         stats.errors,
         if dry_run { " [dry-run]" } else { "" },
     );
-    warn_denied(&denied);
+    warn_denied(&outcome.denied);
     // Dry-run mutates nothing — don't append to the run log either.
     if !dry_run {
         append_run(&json!({"ts": now_iso(), "command": "scan", "stats": stats}))?;
     }
     Ok(())
+}
+
+/// Walk every root with the config's prune/tag/ignore sets.
+fn walk_all(cfg: &Config) -> WalkOutcome {
+    let prune = cfg.target_names();
+    let tags = cfg.tag_names();
+    let ignore: HashSet<PathBuf> = cfg.ignore.iter().cloned().collect();
+    let mut all = WalkOutcome::default();
+    for root in &cfg.roots {
+        let o = walk_root(root, &prune, &tags, &ignore);
+        all.dirs.extend(o.dirs);
+        all.denied.extend(o.denied);
+    }
+    all
+}
+
+/// Exclude one matched dir unless it already is; counts into `stats`.
+fn exclude_match(path: &Path, dry_run: bool, verbose: bool, stats: &mut ScanStats) {
+    if is_excluded(path) {
+        stats.skipped_existing += 1;
+        if verbose {
+            println!("= already {}", path.display());
+        }
+        return;
+    }
+    if dry_run {
+        stats.excluded_new += 1;
+        if verbose {
+            println!("+ would exclude {}", path.display());
+        }
+        return;
+    }
+    match add_exclusion(path) {
+        Ok(()) => {
+            stats.excluded_new += 1;
+            if verbose {
+                println!("+ excluded {}", path.display());
+            }
+        }
+        Err(e) => {
+            stats.errors += 1;
+            eprintln!("warn: {}", e);
+        }
+    }
+}
+
+fn cmd_watch(cfg: &Config, verbose: bool) -> Result<()> {
+    // One full scan catches what was made while the watcher was not running.
+    cmd_scan(cfg, false, verbose)?;
+    println!("watch: watching {} root(s)", cfg.roots.len());
+    let mut stats = ScanStats::default();
+    crate::watch::watch(cfg, |m| {
+        let before = stats.excluded_new;
+        exclude_match(&m.path, false, verbose, &mut stats);
+        // Each new exclusion is news in the log, even without --verbose.
+        if !verbose && stats.excluded_new > before {
+            println!("+ excluded {} ({})", m.path.display(), now_iso());
+        }
+    })
 }
 
 /// Warn when roots couldn't be read due to macOS TCC (Full Disk Access).
@@ -322,26 +357,18 @@ fn cmd_decay(
 
 fn cmd_status(cfg: &Config, verbose: bool) -> Result<()> {
     ensure_roots(cfg)?;
-    let prune = cfg.target_names();
-    let ignore: HashSet<PathBuf> = cfg.ignore.iter().cloned().collect();
+    let outcome = walk_all(cfg);
     let mut count = 0u64;
-    let mut denied: Vec<PathBuf> = Vec::new();
-    for root in &cfg.roots {
-        let outcome = walk_root(root, &prune, &ignore);
-        denied.extend(outcome.denied);
-        for dir in outcome.dirs {
-            for m in match_dir(&dir, &cfg.rules) {
-                if is_excluded(&m.path) {
-                    count += 1;
-                    if verbose {
-                        println!("{}", m.path.display());
-                    }
-                }
+    for m in match_all(outcome.dirs.iter().map(PathBuf::as_path), &cfg.rules) {
+        if is_excluded(&m.path) {
+            count += 1;
+            if verbose {
+                println!("{}", m.path.display());
             }
         }
     }
     println!("status: {} excluded build dirs", count);
-    warn_denied(&denied);
+    warn_denied(&outcome.denied);
     Ok(())
 }
 
