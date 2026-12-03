@@ -173,6 +173,13 @@ fn bootout() -> Result<()> {
         .output()
         .context("launchctl bootout")?;
     if out.status.success() {
+        // bootout returns before a running job is gone; bootstrap fails (EIO) until it is.
+        for _ in 0..50 {
+            if !is_loaded() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
         return Ok(());
     }
     let err = String::from_utf8_lossy(&out.stderr);
@@ -185,10 +192,10 @@ fn bootout() -> Result<()> {
 
 pub fn install(config: Option<&Path>, every: Option<u64>) -> Result<()> {
     ensure_macos()?;
-    let exe = std::env::current_exe()
-        .context("resolving current executable")?
-        .canonicalize()
-        .context("canonicalizing executable path")?;
+    // Absolute but not symlink-resolved: /opt/homebrew/bin/tmtidy survives a
+    // `brew upgrade`, the Cellar path it points to does not.
+    let exe = std::path::absolute(std::env::current_exe().context("resolving current executable")?)
+        .context("making executable path absolute")?;
     let log = scan_log_path();
     if let Some(p) = log.parent() {
         std::fs::create_dir_all(p).ok();

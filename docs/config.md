@@ -121,7 +121,7 @@ your IDE) — the run borrows its grant. **But TCC grants attach to the binary a
 do *not* inherit**, so a scheduled run (via launchd, with no terminal parent) is
 judged on the `tmtidy` binary itself. If you schedule scans over protected
 folders, add the **tmtidy binary** to Full Disk Access — `schedule install`
-prints its resolved path as `binary:`. Then re-run.
+prints its path as `binary:`. Then re-run.
 
 Full Disk Access is only about *traversing* protected folders; the exclusion
 mechanism itself never requires elevated privileges.
