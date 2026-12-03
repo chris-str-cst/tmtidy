@@ -111,10 +111,9 @@ pub fn trash_path(path: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use crate::config::{Config, DecayConfig, Root, Rule};
-    use filetime::{set_file_mtime, FileTime};
     use std::fs;
     use std::time::{Duration, SystemTime};
-    use tempfile::tempdir; // add filetime as dev-dependency
+    use tempfile::tempdir;
 
     fn base_cfg(root: &std::path::Path) -> Config {
         Config {
@@ -148,7 +147,9 @@ mod tests {
 
     fn age(path: &std::path::Path, days: u64) {
         let t = SystemTime::now() - Duration::from_secs(days * 86400);
-        set_file_mtime(path, FileTime::from_system_time(t)).unwrap();
+        fs::File::open(path)
+            .and_then(|f| f.set_times(fs::FileTimes::new().set_modified(t)))
+            .unwrap();
     }
 
     #[test]
