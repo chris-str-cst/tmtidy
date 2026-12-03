@@ -81,7 +81,12 @@ impl Filter {
 }
 
 /// Watch every root via FSEvents and call `on_match` for each match. Blocks.
-pub fn watch(cfg: &Config, mut on_match: impl FnMut(&Match)) -> Result<()> {
+/// `startup` runs once the watch is live; events from meanwhile queue up.
+pub fn watch(
+    cfg: &Config,
+    startup: impl FnOnce() -> Result<()>,
+    mut on_match: impl FnMut(&Match),
+) -> Result<()> {
     let filter = Filter::new(cfg);
     let (tx, rx) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(tx).context("starting FSEvents watcher")?;
@@ -90,6 +95,7 @@ pub fn watch(cfg: &Config, mut on_match: impl FnMut(&Match)) -> Result<()> {
             eprintln!("warn: not watching {}: {}", root.path.display(), e);
         }
     }
+    startup()?;
     // shortcut: FSEvents rescan events (dropped history) are ignored, so a dir
     // made then can wait for the next restart's full scan. Add a rescan if seen in logs.
     for res in rx {
@@ -153,5 +159,28 @@ mod tests {
         assert!(paths(&proj.join(".git/objects")).is_empty());
         assert!(paths(&proj.join("src.rs")).is_empty());
         assert!(paths(Path::new("/elsewhere/node_modules")).is_empty());
+    }
+
+    #[test]
+    fn dir_made_during_startup_is_caught() {
+        let d = tempdir().unwrap();
+        let base = real(d.path());
+        let nm = base.join("proj/node_modules");
+        let yaml = format!("roots:\n  - path: {}\n", base.display());
+        let cfg = Config::from_yaml_str(&yaml).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let made = nm.clone();
+        // watch() never returns; the thread ends with the test process.
+        std::thread::spawn(move || {
+            // A slow scan: FSEvents still reports events from just before a subscribe.
+            let startup = || {
+                fs::create_dir_all(&made)?;
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                Ok(())
+            };
+            watch(&cfg, startup, |m| tx.send(m.path.clone()).unwrap())
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(got.ok(), Some(nm));
     }
 }

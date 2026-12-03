@@ -230,11 +230,14 @@ fn exclude_match(path: &Path, dry_run: bool, verbose: bool, stats: &mut ScanStat
 }
 
 fn cmd_watch(cfg: &Config, verbose: bool) -> Result<()> {
-    // One full scan catches what was made while the watcher was not running.
-    cmd_scan(cfg, false, verbose)?;
-    println!("watch: watching {} root(s)", cfg.roots.len());
     let mut stats = ScanStats::default();
-    crate::watch::watch(cfg, |m| {
+    // One full scan, once the watch is live, catches what was made while it was not.
+    let startup = || {
+        cmd_scan(cfg, false, verbose)?;
+        println!("watch: watching {} root(s)", cfg.roots.len());
+        Ok(())
+    };
+    crate::watch::watch(cfg, startup, |m| {
         let before = stats.excluded_new;
         exclude_match(&m.path, false, verbose, &mut stats);
         // Each new exclusion is news in the log, even without --verbose.
