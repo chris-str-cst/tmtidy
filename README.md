@@ -217,7 +217,7 @@ such parent, so launchd judges the `tmtidy` binary on its own. Result: an
 interactive scan can reach protected folders while the scheduled one gets
 permission-denied on the same paths (visible in `~/.local/state/tmtidy/scan.log`).
 If you schedule scans over protected folders, add the **tmtidy binary itself** to
-Full Disk Access — `schedule install` prints its resolved path as `binary:`. If
+Full Disk Access — `schedule install` prints its path as `binary:`. If
 your roots are only project/dev trees outside the protected set, no FDA is needed.
 
 FDA is only about traversing protected folders; the exclusion mechanism itself
