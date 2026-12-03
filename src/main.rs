@@ -10,6 +10,7 @@ mod rules;
 mod schedule;
 mod stats;
 mod walker;
+mod watch;
 
 fn main() {
     if let Err(e) = cli::run() {

@@ -1,4 +1,5 @@
 use crate::config::Root;
+use crate::rules::has_tag;
 use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -13,49 +14,42 @@ pub struct WalkOutcome {
     pub denied: Vec<PathBuf>,
 }
 
+/// Yields every dir under `root`, parents before children. Build dirs are not
+/// descended: a dir named in `prune_names` (a rule target; its parent's
+/// match_dir finds it) or holding a file from `tag_names`. A target-named dir
+/// is yielded only when tagged, so match_dir can match it by its content
+/// (e.g. a `.venv` with no project marker next to it). `.git` and `ignore`d
+/// paths are neither yielded nor descended.
 pub fn walk_root(
     root: &Root,
     prune_names: &HashSet<String>,
+    tag_names: &HashSet<String>,
     ignore: &HashSet<PathBuf>,
 ) -> WalkOutcome {
     let mut out = WalkOutcome::default();
-    // walkdir's filter_entry semantics: when the predicate returns false for a
-    // dir entry, that entry is NOT yielded, and it is NOT descended into
-    // (walkdir calls skip_current_dir internally). So pruned dirs (e.g.
-    // `node_modules`) and ignored paths never appear in `out` at all, and
-    // nothing under them is visited. This is fine for consumers: rules::match_dir
-    // inspects the PARENT dir for a marker (e.g. proj containing a
-    // node_modules subdir), and the parent is normally not itself a
-    // pruned/ignored name, so it is yielded regardless of what's pruned below
-    // it. Known limitation: if a real directory is itself named like a
-    // target (e.g. a project literally named `build` or `dist`), it gets
-    // pruned and is never inspected for markers either. Rare layout;
-    // acceptable for v1.
-    let walker = WalkDir::new(&root.path)
+    let mut walker = WalkDir::new(&root.path)
         .max_depth(root.max_depth)
         .into_iter()
-        .filter_entry(|e| {
-            // Don't descend into ignored paths.
-            if ignore.contains(e.path()) {
-                return false;
-            }
-            // Don't descend into a pruned target dir's subtree.
-            if e.depth() > 0 {
-                if let Some(name) = e.file_name().to_str() {
-                    if prune_names.contains(name) {
-                        return false;
-                    }
-                }
-            }
-            true
-        });
-    for result in walker {
+        .filter_entry(|e| !ignore.contains(e.path()) && e.file_name() != ".git");
+    while let Some(result) = walker.next() {
         match result {
-            // No `!ignore.contains(...)` re-check here: filter_entry already
-            // guarantees every yielded entry's path is absent from `ignore`.
             Ok(entry) => {
-                if entry.file_type().is_dir() {
-                    out.dirs.push(entry.path().to_path_buf());
+                if !entry.file_type().is_dir() {
+                    continue;
+                }
+                let path = entry.path();
+                let inner = entry.depth() > 0;
+                let pruned = inner
+                    && entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|n| prune_names.contains(n));
+                let tagged = inner && tag_names.iter().any(|t| has_tag(path, t));
+                if !pruned || tagged {
+                    out.dirs.push(path.to_path_buf());
+                }
+                if pruned || tagged {
+                    walker.skip_current_dir();
                 }
             }
             Err(err) => {
@@ -84,39 +78,53 @@ mod tests {
     use std::fs;
     use tempfile::tempdir;
 
+    fn set(items: &[&str]) -> HashSet<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
     #[test]
-    fn yields_dirs_but_prunes_target_and_ignore() {
+    fn prunes_build_dirs_and_skips_ignore_and_git() {
         let d = tempdir().unwrap();
         let base = d.path();
         fs::create_dir_all(base.join("proj/node_modules/deep")).unwrap();
         fs::create_dir_all(base.join("proj/src")).unwrap();
+        fs::create_dir_all(base.join("proj/.git/objects")).unwrap();
         fs::create_dir_all(base.join("skip/inner")).unwrap();
+        fs::create_dir_all(base.join("proj/venv/lib")).unwrap();
+        fs::write(base.join("proj/venv/pyvenv.cfg"), "").unwrap();
+        fs::create_dir_all(base.join("req/.venv/lib")).unwrap();
+        fs::write(base.join("req/.venv/pyvenv.cfg"), "").unwrap();
 
         let root = Root {
             path: base.to_path_buf(),
             max_depth: 8,
         };
-        let prune: HashSet<String> = ["node_modules".to_string()].into_iter().collect();
         let ignore: HashSet<PathBuf> = [base.join("skip")].into_iter().collect();
 
-        let dirs = walk_root(&root, &prune, &ignore).dirs;
+        let dirs = walk_root(
+            &root,
+            &set(&["node_modules", ".venv"]),
+            &set(&["pyvenv.cfg"]),
+            &ignore,
+        )
+        .dirs;
 
-        // Load-bearing: the parent dir that holds the marker is yielded.
-        // rules::match_dir(dir) inspects `dir` for a marker and, on match,
-        // checks `dir.join(target)` — so `proj` must appear for node_modules
-        // pruning to be detectable at all.
+        // The parent holding the marker is yielded: match_dir inspects it.
         assert!(dirs.contains(&base.join("proj")));
         assert!(dirs.contains(&base.join("proj/src")));
 
-        // Nothing under the pruned dir is descended into.
-        assert!(!dirs.contains(&base.join("proj/node_modules/deep")));
-        // node_modules itself is NOT yielded either: walkdir's filter_entry
-        // returning false skips yielding the entry and skips descending into
-        // it. Irrelevant to consumers, since match_dir inspects the parent
-        // (`proj`), never the target dir itself.
+        // A plain target is neither yielded nor descended.
         assert!(!dirs.contains(&base.join("proj/node_modules")));
+        assert!(!dirs.contains(&base.join("proj/node_modules/deep")));
+        // Tagged dirs are yielded (target-named or not), never descended.
+        assert!(dirs.contains(&base.join("proj/venv")));
+        assert!(!dirs.contains(&base.join("proj/venv/lib")));
+        assert!(dirs.contains(&base.join("req/.venv")));
+        assert!(!dirs.contains(&base.join("req/.venv/lib")));
 
-        // Ignored subtree fully absent.
+        // .git and ignored subtrees fully absent.
+        assert!(!dirs.iter().any(|p| p.ends_with(".git")));
+        assert!(!dirs.contains(&base.join("proj/.git/objects")));
         assert!(!dirs.contains(&base.join("skip")));
         assert!(!dirs.contains(&base.join("skip/inner")));
     }
@@ -138,7 +146,7 @@ mod tests {
             path: base.to_path_buf(),
             max_depth: 8,
         };
-        let out = walk_root(&root, &HashSet::new(), &HashSet::new());
+        let out = walk_root(&root, &HashSet::new(), &HashSet::new(), &HashSet::new());
 
         // Restore perms so tempdir cleanup can remove it.
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();

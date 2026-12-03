@@ -98,6 +98,7 @@ tmtidy schedule install   # hourly launchd agent, no sudo — runs once now too
 tmtidy init            # scaffold config + state dir (--force to overwrite config)
 tmtidy scan            # exclude build dirs under configured roots (default)
 tmtidy scan --dry-run  # report what would be excluded, write nothing
+tmtidy watch           # scan once, then exclude new build dirs as they appear
 tmtidy status          # count current exclusions
 tmtidy decay           # report stale excluded dirs (dry-run)
 tmtidy decay --clean   # move stale excluded dirs to Trash
@@ -150,6 +151,7 @@ hourly backup. Installs a per-user launchd LaunchAgent — no sudo, loads at log
 ```bash
 tmtidy schedule install          # hourly (default), runs once immediately too
 tmtidy schedule install --every 30m
+tmtidy schedule install --watch  # keep `watch` running instead (see below)
 tmtidy schedule status           # installed? loaded? last run
 tmtidy schedule disable          # stop, keep config
 tmtidy schedule enable           # resume
@@ -159,6 +161,13 @@ tmtidy schedule uninstall        # remove entirely
 Only `scan` is scheduled (safe, non-destructive). Run `tmtidy decay` yourself
 when you want to reclaim space. `--every` takes a single unit: `s`, `m`, `h`, `d`
 (minimum 1 minute).
+
+A build dir made between two scans can reach a backup first, and it then stays
+in that backup until Time Machine thins it. `--watch` closes that gap: the agent
+runs `tmtidy watch`, which does one full scan and then uses FSEvents to exclude
+each new build dir within about a second. launchd restarts it if it exits.
+After a config change, run `tmtidy schedule enable` to restart it.
+
 The agent logs to `~/.local/state/tmtidy/scan.log`; logs are capped at 5 MiB —
 oldest entries are dropped in place, with no archive kept.
 

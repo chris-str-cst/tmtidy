@@ -6,6 +6,14 @@ pub fn default_rules() -> Vec<Rule> {
             name: name.into(),
             markers: markers.iter().map(|s| s.to_string()).collect(),
             targets: targets.iter().map(|s| s.to_string()).collect(),
+            contains: vec![],
+        }
+    }
+    // A dir that identifies itself by a file inside it; no project marker needed.
+    fn tagged(name: &str, file: &str) -> Rule {
+        Rule {
+            contains: vec![file.into()],
+            ..r(name, &[], &[])
         }
     }
     vec![
@@ -41,5 +49,11 @@ pub fn default_rules() -> Vec<Rule> {
             &["terragrunt.hcl", "root.hcl"],
             &[".terragrunt-cache"],
         ),
+        // No markers: any node_modules, even without a package.json next to it.
+        r("node_modules", &[], &["node_modules"]),
+        // venv, virtualenv and uv all write pyvenv.cfg, whatever the dir is named.
+        tagged("venv", "pyvenv.cfg"),
+        // https://bford.info/cachedir/ — Cargo's target has one, among others.
+        tagged("cachedir", "CACHEDIR.TAG"),
     ]
 }

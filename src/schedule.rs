@@ -44,10 +44,19 @@ fn xml_escape(s: &str) -> String {
 }
 
 /// Render the LaunchAgent plist XML. Pure — no filesystem access.
-pub fn render_plist(exe: &Path, config: Option<&Path>, interval_secs: u64, log: &Path) -> String {
+/// `every` = Some(secs): `scan` on that interval; None: `watch`, kept alive.
+pub fn render_plist(exe: &Path, config: Option<&Path>, every: Option<u64>, log: &Path) -> String {
+    let (cmd, run) = match every {
+        Some(secs) => (
+            "scan",
+            format!("<key>StartInterval</key>\n\t<integer>{}</integer>", secs),
+        ),
+        None => ("watch", "<key>KeepAlive</key>\n\t<true/>".to_string()),
+    };
     let mut args = format!(
-        "\t\t<string>{}</string>\n\t\t<string>scan</string>\n",
-        xml_escape(&exe.display().to_string())
+        "\t\t<string>{}</string>\n\t\t<string>{}</string>\n",
+        xml_escape(&exe.display().to_string()),
+        cmd
     );
     if let Some(cfg) = config {
         args.push_str(&format!(
@@ -65,8 +74,7 @@ pub fn render_plist(exe: &Path, config: Option<&Path>, interval_secs: u64, log: 
 	<key>ProgramArguments</key>
 	<array>
 {args}	</array>
-	<key>StartInterval</key>
-	<integer>{interval}</integer>
+	{run}
 	<key>RunAtLoad</key>
 	<true/>
 	<key>StandardOutPath</key>
@@ -84,7 +92,7 @@ pub fn render_plist(exe: &Path, config: Option<&Path>, interval_secs: u64, log: 
 "#,
         label = LABEL,
         args = args,
-        interval = interval_secs,
+        run = run,
         log = xml_escape(&log.display().to_string()),
     )
 }
@@ -175,7 +183,7 @@ fn bootout() -> Result<()> {
     bail!("launchctl bootout failed: {}", err.trim());
 }
 
-pub fn install(config: Option<&Path>, interval_secs: u64) -> Result<()> {
+pub fn install(config: Option<&Path>, every: Option<u64>) -> Result<()> {
     ensure_macos()?;
     let exe = std::env::current_exe()
         .context("resolving current executable")?
@@ -189,15 +197,18 @@ pub fn install(config: Option<&Path>, interval_secs: u64) -> Result<()> {
     if let Some(p) = plist.parent() {
         std::fs::create_dir_all(p).with_context(|| format!("creating {}", p.display()))?;
     }
-    let xml = render_plist(&exe, config, interval_secs, &log);
+    let xml = render_plist(&exe, config, every, &log);
     std::fs::write(&plist, xml).with_context(|| format!("writing {}", plist.display()))?;
     // Reload cleanly: drop any prior instance, then load the fresh plist.
     let _ = bootout();
     bootstrap(&plist)?;
-    println!(
-        "scheduled: {} runs `scan` every {}s (+ at load)",
-        LABEL, interval_secs
-    );
+    match every {
+        Some(secs) => println!(
+            "scheduled: {} runs `scan` every {}s (+ at load)",
+            LABEL, secs
+        ),
+        None => println!("scheduled: {} keeps `watch` running", LABEL),
+    }
     println!("binary: {}", exe.display());
     println!("plist:  {}", plist.display());
     Ok(())
@@ -301,7 +312,7 @@ mod tests {
         let out = render_plist(
             Path::new("/usr/local/bin/tmtidy"),
             None,
-            3600,
+            Some(3600),
             Path::new("/Users/x/.local/state/tmtidy/scan.log"),
         );
         assert!(out.contains("<string>com.tmtidy.scan</string>"));
@@ -320,11 +331,25 @@ mod tests {
         let out = render_plist(
             Path::new("/usr/local/bin/tmtidy"),
             Some(Path::new("/Users/x/.config/tmtidy/config.yaml")),
-            1800,
+            Some(1800),
             Path::new("/tmp/scan.log"),
         );
         assert!(out.contains("<string>--config</string>"));
         assert!(out.contains("<string>/Users/x/.config/tmtidy/config.yaml</string>"));
         assert!(out.contains("<integer>1800</integer>"));
+    }
+
+    #[test]
+    fn render_plist_watch_keeps_alive_without_interval() {
+        let out = render_plist(
+            Path::new("/usr/local/bin/tmtidy"),
+            None,
+            None,
+            Path::new("/tmp/scan.log"),
+        );
+        assert!(out.contains("<string>watch</string>"));
+        assert!(!out.contains("<string>scan</string>"));
+        assert!(out.contains("<key>KeepAlive</key>\n\t<true/>"));
+        assert!(!out.contains("StartInterval"));
     }
 }

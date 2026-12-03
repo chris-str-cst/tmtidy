@@ -34,19 +34,32 @@ need to declare them.
 | `maven`   | `pom.xml`                           | `target`                     |
 | `terraform` | `.terraform.lock.hcl`             | `.terraform`                 |
 | `terragrunt` | `terragrunt.hcl`, `root.hcl`     | `.terragrunt-cache`          |
+| `node_modules` | *(none: any dir)*                | `node_modules`               |
+| `venv`    | *(contains `pyvenv.cfg`)*           | the dir itself               |
+| `cachedir` | *(contains a valid `CACHEDIR.TAG`)* | the dir itself              |
 
 A rule fires when a directory contains one of its markers **and** a matching
 target subdirectory; the target dir is what gets excluded from Time Machine.
+A rule with no `markers` matches its targets in every directory.
 The `terraform` rule also covers **OpenTofu** (same `.terraform` dir and
 lockfile).
 
+The last two rules use `contains:` instead: a directory that holds one of the
+listed files is excluded itself, whatever its name and whatever its parent
+holds. `venv`, `virtualenv` and `uv` all write `pyvenv.cfg`, so this catches
+`venv/`, `env/` and `.venv/` in projects without a `pyproject.toml`. A
+`CACHEDIR.TAG` only counts when it starts with the
+[standard signature](https://bford.info/cachedir/); Cargo's `target`,
+`.pytest_cache` and `.ruff_cache` carry one. A scan does not look inside such a
+directory.
+
 ### Selecting which defaults apply
 
-Use `defaults:` as an allowlist. Omit it for all nine. List names to keep only
+Use `defaults:` as an allowlist. Omit it for all twelve. List names to keep only
 those. An empty list disables all baked defaults.
 
 ```yaml
-defaults: [rust, node]   # only these; the other seven baked rules off
+defaults: [rust, node]   # only these; the other ten baked rules off
 ```
 
 Your own `rules:` always apply regardless of `defaults:` — the allowlist filters
@@ -65,6 +78,8 @@ rules:
   - name: unity                      # brand-new rule
     markers: [Assembly-CSharp.csproj]
     targets: [Library, Temp]
+  - name: mytool                     # dir excluded by a file inside it
+    contains: [.mytool-cache]
 ```
 
 ## Special / out-of-scope directories
