@@ -213,7 +213,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         // watch() never returns; the thread ends with the test process.
         std::thread::spawn(move || {
-            let scan = || Ok(tx.send(()).unwrap());
+            let scan = || tx.send(()).map_err(Into::into);
             watch(&cfg, Duration::from_millis(100), scan, |_| {})
         });
         for _ in 0..3 {
