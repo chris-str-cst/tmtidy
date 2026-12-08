@@ -1,17 +1,17 @@
 class Tmtidy < Formula
   desc "Keep Time Machine lean by excluding build dirs, with decay-based cleanup"
   homepage "https://github.com/chris-str-cst/tmtidy"
-  version "0.2.1"
+  version "0.3.0"
   license "MIT"
 
   on_macos do
     on_arm do
-      url "https://github.com/chris-str-cst/tmtidy/releases/download/v0.2.1/tmtidy-0.2.1-aarch64-apple-darwin.tar.gz"
-      sha256 "6a003beb94e9e2700c0298d09fc08c76026c98936845c2ad050529a2b8a2549a"
+      url "https://github.com/chris-str-cst/tmtidy/releases/download/v0.3.0/tmtidy-0.3.0-aarch64-apple-darwin.tar.gz"
+      sha256 "b132989bd23ffe4e71e65c7ae1e108845dd95ac8c379e36116d150c83bf35e2f"
     end
     on_intel do
-      url "https://github.com/chris-str-cst/tmtidy/releases/download/v0.2.1/tmtidy-0.2.1-x86_64-apple-darwin.tar.gz"
-      sha256 "6c1204441176eacbf8bfd2212896c9fc7ba3b8270ad4fb61ce43b61acb0d7f53"
+      url "https://github.com/chris-str-cst/tmtidy/releases/download/v0.3.0/tmtidy-0.3.0-x86_64-apple-darwin.tar.gz"
+      sha256 "13526bc2459a6207ebd5ff8e9a0d94d00e7576ab261cddbcdc7169b7ecec5cd6"
     end
   end
 
