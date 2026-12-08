@@ -163,8 +163,8 @@ By default the agent runs `tmtidy watch`. It does one full scan, then uses
 FSEvents to exclude each new build dir within about a second. It also runs a
 full scan every hour, and 10 seconds after FSEvents reports dropped events, to
 catch anything the events missed. launchd restarts it if it exits. After a
-config change, run `tmtidy schedule enable` to restart it. It stays idle between
-events (about 7 MB of memory).
+config change, run `tmtidy schedule enable` to restart it. Between events and
+scans it uses no CPU.
 
 With `--every`, the agent runs `scan` on that interval instead. A build dir made
 between two scans can then reach a backup first, and it stays in that backup
