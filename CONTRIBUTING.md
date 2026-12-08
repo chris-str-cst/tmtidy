@@ -30,7 +30,7 @@ CI runs these on every push/PR and fails on any of them — run them locally fir
 
 ```bash
 cargo fmt --check         # formatting
-cargo clippy -- -D warnings   # lints, warnings are errors
+cargo clippy --all-targets -- -D warnings   # lints incl. tests, warnings are errors
 cargo test                # full suite
 ```
 
