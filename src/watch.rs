@@ -5,7 +5,8 @@ use notify::event::ModifyKind;
 use notify::{EventKind, RecursiveMode, Watcher};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 /// Turns one changed path into the matches it can cause, without a walk.
 pub struct Filter {
@@ -80,11 +81,16 @@ impl Filter {
     }
 }
 
+/// After FSEvents drops events, wait this long so a burst of drops shares one scan.
+const RESCAN_DELAY: Duration = Duration::from_secs(10);
+
 /// Watch every root via FSEvents and call `on_match` for each match. Blocks.
-/// `startup` runs once the watch is live; events from meanwhile queue up.
+/// `full_scan` runs once the watch is live (events from meanwhile queue up),
+/// then every `every` and soon after FSEvents drops events, to catch what it missed.
 pub fn watch(
     cfg: &Config,
-    startup: impl FnOnce() -> Result<()>,
+    every: Duration,
+    mut full_scan: impl FnMut() -> Result<()>,
     mut on_match: impl FnMut(&Match),
 ) -> Result<()> {
     let filter = Filter::new(cfg);
@@ -95,12 +101,25 @@ pub fn watch(
             eprintln!("warn: not watching {}: {}", root.path.display(), e);
         }
     }
-    startup()?;
-    // shortcut: FSEvents rescan events (dropped history) are ignored, so a dir
-    // made then can wait for the next restart's full scan. Add a rescan if seen in logs.
-    for res in rx {
-        match res {
-            Ok(ev)
+    full_scan()?;
+    let mut next_scan = Instant::now() + every;
+    loop {
+        // Checked on every pass: a busy tree may never let recv time out.
+        if Instant::now() >= next_scan {
+            if let Err(e) = full_scan() {
+                eprintln!("warn: watch: full scan: {}", e);
+            }
+            next_scan = Instant::now() + every;
+        }
+        match rx.recv_timeout(next_scan.saturating_duration_since(Instant::now())) {
+            Ok(Ok(ev)) if ev.need_rescan() => {
+                let soon = Instant::now() + RESCAN_DELAY;
+                if next_scan > soon {
+                    eprintln!("warn: watch: FSEvents dropped events, full scan in 10s");
+                    next_scan = soon;
+                }
+            }
+            Ok(Ok(ev))
                 if ev.kind.is_create()
                     || matches!(ev.kind, EventKind::Modify(ModifyKind::Name(_))) =>
             {
@@ -108,11 +127,11 @@ pub fn watch(
                     filter.matches(p).iter().for_each(&mut on_match);
                 }
             }
-            Ok(_) => {}
-            Err(e) => eprintln!("warn: watch: {}", e),
+            Ok(Ok(_)) | Err(RecvTimeoutError::Timeout) => {}
+            Ok(Err(e)) => eprintln!("warn: watch: {}", e),
+            Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -178,9 +197,27 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_secs(2));
                 Ok(())
             };
-            watch(&cfg, startup, |m| tx.send(m.path.clone()).unwrap())
+            watch(&cfg, Duration::from_secs(3600), startup, |m| {
+                tx.send(m.path.clone()).unwrap()
+            })
         });
         let got = rx.recv_timeout(std::time::Duration::from_secs(10));
         assert_eq!(got.ok(), Some(nm));
+    }
+
+    #[test]
+    fn full_scan_repeats_on_interval() {
+        let d = tempdir().unwrap();
+        let yaml = format!("roots:\n  - path: {}\n", real(d.path()).display());
+        let cfg = Config::from_yaml_str(&yaml).unwrap();
+        let (tx, rx) = mpsc::channel();
+        // watch() never returns; the thread ends with the test process.
+        std::thread::spawn(move || {
+            let scan = || Ok(tx.send(()).unwrap());
+            watch(&cfg, Duration::from_millis(100), scan, |_| {})
+        });
+        for _ in 0..3 {
+            assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
+        }
     }
 }

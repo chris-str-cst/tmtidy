@@ -165,7 +165,9 @@ when you want to reclaim space. `--every` takes a single unit: `s`, `m`, `h`, `d
 A build dir made between two scans can reach a backup first, and it then stays
 in that backup until Time Machine thins it. `--watch` closes that gap: the agent
 runs `tmtidy watch`, which does one full scan and then uses FSEvents to exclude
-each new build dir within about a second. launchd restarts it if it exits.
+each new build dir within about a second. It also runs a full scan every hour,
+and 10 seconds after FSEvents reports dropped events, to catch anything the
+events missed. launchd restarts it if it exits.
 After a config change, run `tmtidy schedule enable` to restart it.
 
 The agent logs to `~/.local/state/tmtidy/scan.log`; logs are capped at 5 MiB —

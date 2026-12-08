@@ -231,13 +231,11 @@ fn exclude_match(path: &Path, dry_run: bool, verbose: bool, stats: &mut ScanStat
 
 fn cmd_watch(cfg: &Config, verbose: bool) -> Result<()> {
     let mut stats = ScanStats::default();
-    // One full scan, once the watch is live, catches what was made while it was not.
-    let startup = || {
-        cmd_scan(cfg, false, verbose)?;
-        println!("watch: watching {} root(s)", cfg.roots.len());
-        Ok(())
-    };
-    crate::watch::watch(cfg, startup, |m| {
+    println!("watch: watching {} root(s)", cfg.roots.len());
+    // Full scans catch what FSEvents can't: dirs made before start, or dropped events.
+    let full_scan = || cmd_scan(cfg, false, verbose);
+    let every = std::time::Duration::from_secs(3600);
+    crate::watch::watch(cfg, every, full_scan, |m| {
         let before = stats.excluded_new;
         exclude_match(&m.path, false, verbose, &mut stats);
         // Each new exclusion is news in the log, even without --verbose.
