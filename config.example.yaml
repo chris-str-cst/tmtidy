@@ -1,10 +1,11 @@
 # tmtidy config — full reference: docs/config.md
+# Only `roots:` is needed; every other block below is optional and commented out.
 
 # Dirs to scan for build-dir markers.
 roots:
   - path: ~/code
-    max_depth: 6          # descend depth (default 8)
-  - path: ~/projects
+    # max_depth: 8        # descend depth (default 8)
+  # - path: ~/projects
 
 # Which baked-in rules apply. Omit = all twelve
 # (rust/node/python/go/swiftpm/gradle/maven/terraform/terragrunt/
@@ -14,24 +15,23 @@ roots:
 # Extra rules, merged with baked-in ones (same name overrides).
 # A marker file in a dir excludes that dir's `targets` from Time Machine
 # (no markers = any dir). `contains: [file]` excludes a dir holding that file.
-rules:
-  - name: node
-    markers: [package.json]
-    targets: [node_modules, .next, dist]
+# rules:
+#   - name: elm
+#     markers: [elm.json]
+#     targets: [elm-stuff]
 
 # Decay: move stale excluded build dirs to the Trash (recoverable).
 # Opt-in and manual — only runs on `tmtidy decay --clean` (never on scan, never
-# scheduled). Omit this whole block to keep the defaults; nothing decays until
-# you ask. These keys just tune the thresholds for when you do.
-decay:
-  max_age_days: 30        # trash only dirs older than this
-  min_size_mb: 100        # ...and at least this big
-  auto_clean: false       # true = trash without `--clean` (--dry-run still wins)
-  exclude_rules: [swiftpm]       # rules decay never trashes (scan still excludes them)
-  exclude_paths:                 # paths decay never trashes (scan still excludes them)
-    - ~/code/archive
-  json_output: ~/.local/state/tmtidy/decay-last.json   # append each run as a JSON line here
+# scheduled). These keys just tune the thresholds for when you do.
+# decay:
+#   max_age_days: 30        # trash only dirs older than this (default 30)
+#   min_size_mb: 100        # ...and at least this big (default 100)
+#   auto_clean: false       # true = trash without `--clean` (--dry-run still wins)
+#   exclude_rules: [swiftpm]       # rules decay never trashes (scan still excludes them)
+#   exclude_paths:                 # paths decay never trashes (scan still excludes them)
+#     - ~/code/archive
+#   json_output: ~/.local/state/tmtidy/decay-last.json   # append each run as a JSON line here
 
 # Skipped entirely: not scanned, not excluded, never decayed.
-ignore:
-  - ~/code/keepme
+# ignore:
+#   - ~/code/keepme

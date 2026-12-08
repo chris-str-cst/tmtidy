@@ -58,9 +58,10 @@ only `roots:` works out of the box. Scaffold it with:
 tmtidy init          # writes ~/.config/tmtidy/config.yaml + creates the state dir
 ```
 
-`init` drops the fully-commented [`config.example.yaml`](config.example.yaml)
-template in place and never overwrites an existing config (pass `--force` to
-replace it). Then edit its `roots:` list. Prefer to do it by hand?
+`init` drops the [`config.example.yaml`](config.example.yaml) template in place
+and never overwrites an existing config (pass `--force` to replace it). Its only
+active setting is one root, `~/code`; every other option is there as a comment.
+Edit the `roots:` list if your projects live elsewhere. Prefer to do it by hand?
 
 ```bash
 mkdir -p ~/.config/tmtidy
@@ -84,12 +85,13 @@ commented? Grab [`config.example.yaml`](config.example.yaml). Full reference —
 all keys, the baked-rule table, the `defaults:` allowlist, custom rules, and
 decay — in [Configuration](docs/config.md).
 
-Configured your roots? Don't stop here — a one-time `scan` only excludes what
-exists today. Enable [scheduling](#scheduling-macos) so new build dirs get
-excluded automatically before Time Machine's next backup:
+A one-time `scan` only excludes what exists today. Enable
+[scheduling](#scheduling-macos) so new build dirs are excluded as they appear,
+before Time Machine's next backup:
 
 ```bash
-tmtidy schedule install   # hourly launchd agent, no sudo — runs once now too
+tmtidy scan --dry-run     # check what would be excluded
+tmtidy schedule install   # background agent, no sudo; scans everything now too
 ```
 
 ## Usage
@@ -145,30 +147,32 @@ scan: 0 newly excluded, 2 already excluded, 0 errors
 
 ## Scheduling (macOS)
 
-Run `scan` automatically so build dirs are excluded before Time Machine's next
-hourly backup. Installs a per-user launchd LaunchAgent — no sudo, loads at login.
+Exclude new build dirs automatically, before Time Machine's next hourly backup.
+Installs a per-user launchd LaunchAgent: no sudo, loads at login.
 
 ```bash
-tmtidy schedule install          # hourly (default), runs once immediately too
-tmtidy schedule install --every 30m
-tmtidy schedule install --watch  # keep `watch` running instead (see below)
-tmtidy schedule status           # installed? loaded? last run
-tmtidy schedule disable          # stop, keep config
-tmtidy schedule enable           # resume
-tmtidy schedule uninstall        # remove entirely
+tmtidy schedule install              # keep `watch` running (default)
+tmtidy schedule install --every 1h   # run `scan` on an interval instead
+tmtidy schedule status               # installed? loaded? last run
+tmtidy schedule disable              # stop, keep config
+tmtidy schedule enable               # resume
+tmtidy schedule uninstall            # remove entirely
 ```
 
-Only `scan` is scheduled (safe, non-destructive). Run `tmtidy decay` yourself
-when you want to reclaim space. `--every` takes a single unit: `s`, `m`, `h`, `d`
+By default the agent runs `tmtidy watch`. It does one full scan, then uses
+FSEvents to exclude each new build dir within about a second. It also runs a
+full scan every hour, and 10 seconds after FSEvents reports dropped events, to
+catch anything the events missed. launchd restarts it if it exits. After a
+config change, run `tmtidy schedule enable` to restart it. It stays idle between
+events (about 7 MB of memory).
+
+With `--every`, the agent runs `scan` on that interval instead. A build dir made
+between two scans can then reach a backup first, and it stays in that backup
+until Time Machine thins it. `--every` takes a single unit: `s`, `m`, `h`, `d`
 (minimum 1 minute).
 
-A build dir made between two scans can reach a backup first, and it then stays
-in that backup until Time Machine thins it. `--watch` closes that gap: the agent
-runs `tmtidy watch`, which does one full scan and then uses FSEvents to exclude
-each new build dir within about a second. It also runs a full scan every hour,
-and 10 seconds after FSEvents reports dropped events, to catch anything the
-events missed. launchd restarts it if it exits.
-After a config change, run `tmtidy schedule enable` to restart it.
+Only `scan` and `watch` are scheduled (safe, non-destructive). Run
+`tmtidy decay` yourself when you want to reclaim space.
 
 The agent logs to `~/.local/state/tmtidy/scan.log`; logs are capped at 5 MiB —
 oldest entries are dropped in place, with no archive kept.

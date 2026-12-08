@@ -66,12 +66,12 @@ enum Command {
 
 #[derive(Subcommand)]
 enum ScheduleAction {
-    /// Install & load the LaunchAgent (runs `scan` hourly by default)
+    /// Install & load the LaunchAgent (keeps `watch` running by default)
     Install {
-        /// How often to scan: single unit, e.g. 1h, 30m, 24h (default 1h)
-        #[arg(long, default_value = "1h")]
-        every: String,
-        /// Keep `watch` running instead of scanning on an interval
+        /// Run `scan` on this interval instead of `watch`: single unit, e.g. 1h, 30m, 24h
+        #[arg(long)]
+        every: Option<String>,
+        /// Keep `watch` running (the default)
         #[arg(long, conflicts_with = "every")]
         watch: bool,
     },
@@ -117,12 +117,8 @@ pub fn run() -> Result<()> {
 fn cmd_schedule(action: ScheduleAction, config: Option<&Path>) -> Result<()> {
     use crate::schedule;
     match action {
-        ScheduleAction::Install { every, watch } => {
-            let every = if watch {
-                None
-            } else {
-                Some(schedule::parse_every(&every)?)
-            };
+        ScheduleAction::Install { every, .. } => {
+            let every = every.map(|e| schedule::parse_every(&e)).transpose()?;
             schedule::install(config, every)
         }
         ScheduleAction::Status => schedule::status(),
